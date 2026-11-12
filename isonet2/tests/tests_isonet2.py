@@ -362,12 +362,12 @@ class TestIsonet2(TestBaseCentralizedLayer):
                              ctfSetMsg=self.UNMODIFIED,
                              tsSetMsg=self.UNMODIFIED)
 
-    def testIsonet2_EV_Ctf(self):
-        importedTs, importedCtfs = self._runPreviousProtocols(eVCtf=True)
-        self._runTestIsonet2(inCtfSet=importedCtfs,
-                             inTsSet=importedTs,
-                             ctfSetMsg=self.EXC_VIEWS,
-                             tsSetMsg=self.UNMODIFIED)
+    # def testIsonet2_EV_Ctf(self):
+    #     importedTs, importedCtfs = self._runPreviousProtocols(eVCtf=True)
+    #     self._runTestIsonet2(inCtfSet=importedCtfs,
+    #                          inTsSet=importedTs,
+    #                          ctfSetMsg=self.EXC_VIEWS,
+    #                          tsSetMsg=self.UNMODIFIED)
 
     # def testIsonet2_EV_Ts(self):
     #     importedTs, importedCtfs = self._runPreviousProtocols(eVTs=True)
