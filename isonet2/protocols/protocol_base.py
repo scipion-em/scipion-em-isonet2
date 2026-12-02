@@ -26,7 +26,7 @@
 # **************************************************************************
 from typing import Union, Optional, List
 
-from isonet2.constants import PREPARE_DATA_PROT, TOMOGRAMS_STAR
+from isonet2.constants import PREPARE_DATA_PROT, TOMOGRAMS_STAR, IN_TOMOS
 from isonet2.objects import Isonet2Model
 from pwem.protocols import EMProtocol
 from pyworkflow.object import Pointer, String
@@ -49,6 +49,10 @@ class ProtIsonet2Base(EMProtocol):
 
     def _getInputTomoSet(self, inProtocol):
         return self._getFormAttrib(inProtocol).getTomoSet()
+
+    def getInputTomoSetOfTomograms(self, pointer: bool = False) -> Union[Pointer, SetOfTomograms]:
+        tomoSetPointer = getattr(self, IN_TOMOS)
+        return tomoSetPointer if pointer else tomoSetPointer.get()
 
     def _getFormAttrib(self, attribName: str, returnPointer: bool = False) -> Optional[Union[SetOfTiltSeries,
     SetOfTomograms, SetOfCTFTomoSeries, Pointer]]:

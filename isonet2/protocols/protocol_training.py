@@ -64,6 +64,10 @@ class ProtIsonet2Training(ProtIsonet2Base):
     def _defineParams(self, form):
         form.addSection(label=Message.LABEL_INPUT)
         form.addParam(PREPARE_DATA_PROT, PointerParam,
+                              pointerClass='ProtIsonet2PrepareData',
+                              important=True,
+                              label='Isonet2 Prepare data protocol')
+        form.addParam(PREPARE_DATA_PROT, PointerParam,
                       pointerClass='ProtIsonet2PrepareData',
                       important=True,
                       label='Isonet2 Prepare data protocol')
@@ -304,9 +308,17 @@ class ProtIsonet2Training(ProtIsonet2Base):
         return join(self._getExtraPath(), f'network_n2n_{arch}_{self.cube_size.get()}_full.pt')
 
 
+    def genTrainingStarFile(self):
+        starFile = self._newStarPath()
+        with open(starFile, 'w') as f:
+            f.write("data_\n\nloop_\n")
+            f.write("_rlnIndex #1\n")
+            f.write("_rlnOddTomoName #2\n")
+            f.write("_rlnEvenTomoName #3\n")
+
     def _generateArguments(self) -> str:
         output_dir = self._getExtraPath()
-        starFile = self._newStarPath()
+        starFile = self.genTrainingStarFile()
         gpu = ','.join([str(el) for el in self.getGpuList()])
         pretrained_model = self.pretrained_model.get()
         ctf_mode = self.ctf_mode.get()

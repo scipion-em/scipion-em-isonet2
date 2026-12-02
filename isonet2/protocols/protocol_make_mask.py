@@ -30,12 +30,12 @@ import traceback
 from enum import Enum
 
 from isonet2 import Plugin
-from isonet2.constants import PREPARE_DATA_PROT, PREDICT_PROT
+from isonet2.constants import PREPARE_DATA_PROT, PREDICT_PROT, IN_TOMOS
 from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 from pyworkflow.protocol import PointerParam, ElementGroup, IntParam, GT, FloatParam, StringParam
 from pyworkflow.utils import Message, redStr, cyanStr
-from tomo.objects import SetOfTomoMasks, TomoMask
+from tomo.objects import SetOfTomoMasks, TomoMask, SetOfTomograms
 from tomo.utils import getTsIdsDicts
 
 logger = logging.getLogger(__name__)
@@ -64,8 +64,12 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
         form.addSection(label=Message.LABEL_INPUT)
         form.addParam(PREDICT_PROT, PointerParam,
                       pointerClass='ProtIsonet2Predict',
-                      important=True,
+                      important=False,
                       label='Isonet2 Predict Protocol'
+                      )
+        form.addParam(IN_TOMOS, PointerParam, pointerClass='SetOfTomograms',
+                      label='Tomgrams',
+                      help='Tomorams to create the mask'
                       )
         form.addParam('tomo_idx', StringParam,
                       label='Tomogram index',
@@ -121,8 +125,11 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
         self._copyTsIdList(inputProt)
 
 
+
     def makeMaskStep(self):
         logger.info(cyanStr(f' Make Mask step...'))
+        inTomoSet = self.getInputTomoSetOfTomograms()
+        self.genStarFile(inTomoSet)
 
         try:
             args = self._generateArguments()
@@ -147,6 +154,18 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
         self._defineOutputs(**{self._possibleOutputs.masks.name: outTomoMasks})
         self._defineSourceRelation(protPredict.tomograms , outTomoMasks)
 
+
+    def genStarFile(self, inTomoSet):
+        with open(self._newStarPath(), 'w') as f:
+            f.write("data_\n\nloop_\n")
+            f.write("_rlnIndex #1\n")
+            f.write("_rlnDenoisedTomoName #2\n")
+            f.write("_rlnPixelSize #3\n")
+    
+            for idx, tomo in enumerate(inTomoSet, start=1):
+                tomoPath = tomo.getFileName()
+                pixelSize = tomo.getSamplingRate()
+                f.write(f"{idx} {tomoPath} {pixelSize}\n")
 
     def _generateArguments(self) -> str:
         output_dir = self._getExtraPath()
