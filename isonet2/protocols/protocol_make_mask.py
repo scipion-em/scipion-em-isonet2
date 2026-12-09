@@ -33,10 +33,9 @@ from isonet2 import Plugin
 from isonet2.constants import PREPARE_DATA_PROT, PREDICT_PROT
 from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
-from pyworkflow.protocol import PointerParam, ElementGroup, IntParam, GT, FloatParam, StringParam
+from pyworkflow.protocol import PointerParam, IntParam, GT, FloatParam, StringParam
 from pyworkflow.utils import Message, redStr, cyanStr
 from tomo.objects import SetOfTomoMasks, TomoMask
-from tomo.utils import getTsIdsDicts
 
 logger = logging.getLogger(__name__)
 
@@ -62,17 +61,11 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
     # --------------------------- DEFINE param functions -----------------
     def _defineParams(self, form):
         form.addSection(label=Message.LABEL_INPUT)
-        form.addParam(PREDICT_PROT, PointerParam,
-                      pointerClass='ProtIsonet2Predict',
-                      important=True,
-                      label='Isonet2 Predict Protocol'
-                      )
-        form.addParam('tomo_idx', StringParam,
-                      label='Tomogram index',
-                      allowsNull=True,
-                      help='If set, process only the tomograms listed by these indices '
-                           '(e.g., "1,2,4" or "5-10,15,16").'
-                      )
+
+        form.addParam('inTomos', PointerParam,
+                        pointerClass='SetOfTomograms',
+                        label='Tomograms', important=True,
+                        help='Input tomograms to generate masks.')
 
         group = form.addGroup('Mask Generation')
         group.addParam('density_percentage', IntParam,
@@ -116,14 +109,36 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
 
     # -------------------------- STEPS functions ------------------------------
     def _initialize(self):
-        self._copyStar(PREDICT_PROT)
-        inputProt = self._getFormAttrib(PREDICT_PROT)
-        self._copyTsIdList(inputProt)
+        inTomoSet = self.inTomos.get()
+        self.tomosDict = {tomo.getTsId(): tomo.clone() for tomo in inTomoSet}
+        
 
+    def generateMaskStarFile(self) -> str:
+        """Write the make_mask STAR file (RELION loop format) without external dependencies."""
+        labels = ['rlnIndex',
+                  'rlnDenoisedTomoName',
+                  'rlnPixelSize']
+
+        rows = []
+        for idx, tomo in enumerate(self.tomosDict.values(), start=1):
+            rows.append([idx,
+                         tomo.getFileName(),
+                         tomo.getSamplingRate()])
+
+        starFile = self._newStarPath()
+        with open(starFile, 'w') as f:
+            f.write('\n# version 30001\n\ndata_\n\nloop_\n')
+            for i, label in enumerate(labels, start=1):
+                f.write(f'_{label} #{i}\n')
+            for row in rows:
+                f.write('\t'.join(str(v) for v in row) + '\n')
+            f.write('\n')
+        return starFile
 
     def makeMaskStep(self):
         logger.info(cyanStr(f' Make Mask step...'))
 
+        self.generateMaskStarFile()
         try:
             args = self._generateArguments()
             Plugin.runIsonet2(self, args, useGpu=False)
@@ -138,14 +153,10 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
         outTomoMasks = self._createOutputSet()
         outTomoMasks.write()
 
-        tomoStarFile = self._getTomosStarName()
-        self.setTomoSStarFile(tomoStarFile)
-
         self._store()
 
-        protPredict = self._getFormAttrib(PREDICT_PROT)
         self._defineOutputs(**{self._possibleOutputs.masks.name: outTomoMasks})
-        self._defineSourceRelation(protPredict.tomograms , outTomoMasks)
+        self._defineSourceRelation(self.inTomos , outTomoMasks)
 
 
     def _generateArguments(self) -> str:
@@ -164,10 +175,6 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
 
         ]
 
-        tomoIdx = self.tomo_idx.get()
-        if tomoIdx:
-            cmd.append(f'--tomo_idx {tomoIdx}')
-
         return ' '.join(cmd)
 
     def getTomoSet(self):
@@ -179,13 +186,11 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
         if not maskFiles:
             raise Exception('No masks were generated. Check the output log for more details.')
 
-        protPredict = self._getFormAttrib(PREDICT_PROT)
-        tomoSetIn = protPredict.tomograms
 
         outTomoMasks = SetOfTomoMasks.create(self._getPath(), template='tomomasks%s.sqlite')
-        outTomoMasks.copyInfo(tomoSetIn)
+        outTomoMasks.copyInfo(self.inTomos.get())
 
-        for tomo in tomoSetIn:
+        for tomo in self.inTomos.get():
             tsId = tomo.getTsId()
             for maskFile in maskFiles:
                 if f'_{tsId}_' in maskFile:

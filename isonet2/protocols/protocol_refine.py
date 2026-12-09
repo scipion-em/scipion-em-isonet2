@@ -31,21 +31,21 @@ from enum import Enum
 from typing import List
 
 from isonet2 import Plugin
-from isonet2.constants import PREPARE_DATA_PROT, CTF_NONE, CFP_MODE_CONSTANT_CLIP, UNET_MEDIUM, MAKE_MASK_PROT, \
+from isonet2.constants import CTF_NONE, CFP_MODE_CONSTANT_CLIP, UNET_MEDIUM, MAKE_MASK_PROT, \
     CTF_MODE_CHOICES, ARCH_CHOICES, LOSS_FUNC_CHOICES, CTF_NETWORK, CTF_WIENER, L2, NOISE_MODE_NONE, BATCH_AUTO
-from isonet2.objects import Isonet2Model
+from isonet2.objects import Isonet2ModelIsonet2N2N
 from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 from pyworkflow.protocol import PointerParam, BooleanParam, EnumParam, FloatParam, LEVEL_ADVANCED, GE, GT, StringParam, \
     IntParam, GPU_LIST, LE
 from pyworkflow.utils import Message, cyanStr, redStr, removeBaseExt
-from pyworkflow.object import String
+
 
 logger = logging.getLogger(__name__)
 
 
 class Outputobjects(Enum):
-    model = Isonet2Model
+    model = Isonet2ModelIsonet2N2N
 
 
 class ProtIsonet2Refine(ProtIsonet2Base):
@@ -62,11 +62,20 @@ class ProtIsonet2Refine(ProtIsonet2Base):
     # --------------------------- DEFINE param functions ----------------------
     def _defineParams(self, form):
         form.addSection(label=Message.LABEL_INPUT)
-        form.addParam(MAKE_MASK_PROT, PointerParam,
-                      pointerClass='ProtIsonet2MakeMask',
-                      important=True,
-                      label='Isonet2 make mask protocol')
-
+        form.addParam('inTomos', PointerParam,
+                      pointerClass='SetOfTomograms',
+                      label='Tomograms', important=True,
+                      help='Input tomograms with odd-even to train isonet2.')
+        form.addParam('inTomoMask', PointerParam,
+                      pointerClass='SetOfTomoMasks',
+                      allowsNull=True,
+                      label='Mask (optional but recommended)', 
+                      help='Input masks wto train isonet2.')
+        form.addParam('inCTFs', PointerParam,
+                        pointerClass='SetOfCTFTomoSeries',
+                        label='CTFs', important=True,
+                        help='Input CTFs to train isonet2.')
+        
         form.addParam('pretrained_choice', BooleanParam,
                       label='Load pretrained model',
                       default=False,
@@ -285,13 +294,94 @@ class ProtIsonet2Refine(ProtIsonet2Base):
 
     # -------------------------- STEPS functions ------------------------------
     def _initialize(self):
-        self._copyStar(MAKE_MASK_PROT)
-        inputProt = self._getFormAttrib(MAKE_MASK_PROT)
-        self._copyTsIdList(inputProt)
+        inTomoSet = self.inTomos.get()
+        inCtfSet = self.inCTFs.get()
+        inMaskSet = self.inTomoMask.get() if self.inTomoMask.hasValue() else None
+
+        # tsIds of each input (masks only if provided)
+        tsIdsByInput = {'tomograms': set(inTomoSet.getTSIds()),
+                        'CTFs': set(inCtfSet.getTSIds())}
+        if inMaskSet is not None:
+            tsIdsByInput['masks'] = set(inMaskSet.getTSIds())
+
+        # Common elements: present in every input. Non-matching: present in some but not all
+        allSets = list(tsIdsByInput.values())
+        matchingTsIds = set.intersection(*allSets)
+        nonMatchingTsIds = set.union(*allSets) - matchingTsIds
+
+        if not matchingTsIds:
+            raise Exception(f'No matching tsIds were found among the given sets of {", ".join(tsIdsByInput)}.')
+        if nonMatchingTsIds:
+            details = '; '.join(f'missing in {name}: {sorted(nonMatchingTsIds - ids)}'
+                                for name, ids in tsIdsByInput.items() if nonMatchingTsIds - ids)
+            msg = f'Some non-matching tsIds were found and will be skipped -> {details}'
+            self.nonMatchingTsIdsMsg.set(msg)
+            logger.info(cyanStr(msg))
+            self._store(self.nonMatchingTsIdsMsg)
+
+        self.tomosDict = {tomo.getTsId(): tomo.clone() for tomo in inTomoSet if tomo.getTsId() in matchingTsIds}
+        self.defocusDict = {ctf.getTsId(): self._getDefocusClosestToZeroTilt(ctf)
+                            for ctf in inCtfSet if ctf.getTsId() in matchingTsIds}
+        self.maskDict = {}
+        if inMaskSet is not None:
+            self.maskDict = {mask.getTsId(): mask.clone() for mask in inMaskSet if mask.getTsId() in matchingTsIds}
+
+    def generateRefineStarFile(self) -> str:
+        """Write the refine STAR file (RELION loop format) without external dependencies.
+        The method is isonet2-n2n, so the half maps are used as input (--input_column is ignored).
+        If masks are provided, the rlnMaskName column is added."""
+        withMask = self.inTomoMask.hasValue()
+        nTomos = len(self.tomosDict)
+        nSubtomos = int(3000 / nTomos)
+
+        labels = ['rlnIndex',
+                  'rlnTomoReconstructedTomogramHalf1',
+                  'rlnTomoReconstructedTomogramHalf2',
+                  'rlnPixelSize',
+                  'rlnDefocus',
+                  'rlnVoltage',
+                  'rlnSphericalAberration',
+                  'rlnAmplitudeContrast',
+                  'rlnTiltMin',
+                  'rlnTiltMax',
+                  'rlnNumberSubtomo']
+        if withMask:
+            labels.append('rlnMaskName')
+
+        rows = []
+        for idx, (tsId, tomo) in enumerate(self.tomosDict.items(), start=1):
+            acq = tomo.getAcquisition()
+            halfMaps = tomo.getHalfMaps(asList=True)
+            if not halfMaps or len(halfMaps) != 2:
+                raise Exception(f'Tomogram {tsId} does not have exactly two half maps (odd/even).')
+            half1, half2 = halfMaps
+
+            row = [idx, half1, half2,
+                   tomo.getSamplingRate(),
+                   self.defocusDict[tsId],
+                   acq.getVoltage(),
+                   acq.getSphericalAberration(),
+                   acq.getAmplitudeContrast(),
+                   acq.getAngleMin(),
+                   acq.getAngleMax(),
+                   nSubtomos]
+            if withMask:
+                row.append(self.maskDict[tsId].getFileName())
+            rows.append(row)
+
+        starFile = self._newStarPath()
+        with open(starFile, 'w') as f:
+            f.write('\n# version 30001\n\ndata_\n\nloop_\n')
+            for i, label in enumerate(labels, start=1):
+                f.write(f'_{label} #{i}\n')
+            for row in rows:
+                f.write('\t'.join(str(v) for v in row) + '\n')
+            f.write('\n')
+        return starFile
 
     def refineStep(self):
         logger.info(cyanStr(f' Refine step...'))
-
+        self.generateRefineStarFile()
         try:
             args = self._generateArguments()
             Plugin.runIsonet2(self, args, useGpu=True)
@@ -300,21 +390,19 @@ class ProtIsonet2Refine(ProtIsonet2Base):
             logger.error(traceback.format_exc())
 
     def createOutputStep(self):
-        tomoStarFile = self._getTomosStarName()
-        self.setTomoSStarFile(tomoStarFile)
-
-        protMakeMask = self._getFormAttrib(MAKE_MASK_PROT)
-
         modelFiles = sorted(glob.glob(self._getExtraPath('*_full.pt')), reverse=True)
         if not modelFiles:
             raise Exception('No model was generated by the refine. Check the output log for more details.')
 
         for modelFile in modelFiles:
-            model = Isonet2Model(model_file=modelFile)
+            model = Isonet2ModelIsonet2N2N(model_file=modelFile)
             modelEpoch = removeBaseExt(modelFile).replace(
                 f'network_isonet2-n2n_{ARCH_CHOICES[self.arch.get()]}_{self.cube_size.get()}_', '')
             self._defineOutputs(**{Outputobjects.model.name + f'_{modelEpoch}': model})
-            self._defineSourceRelation(protMakeMask.masks, model)
+            self._defineSourceRelation(self.inTomos, model)
+            self._defineSourceRelation(self.inCTFs, model)
+            if self.inTomoMask.hasValue():
+                self._defineSourceRelation(self.inTomoMask, model)
             if self.pretrained_choice.get():
                 self._defineSourceRelation(self.pretrained_model, model)
         self._store()
@@ -335,7 +423,6 @@ class ProtIsonet2Refine(ProtIsonet2Base):
             f'--gpuID "[{gpu}]"',
             f'--cube_size {self.cube_size.get()}',
             f'--epochs {self.epochs.get()}',
-            f'--batch_size {self.batch_size.get()}',
             f'--save_interval {self.save_interval.get()}',
             f'--learning_rate {self.learning_rate.get()}',
             f'--CTF_mode {CTF_MODE_CHOICES[self.ctf_mode.get()]}',
@@ -351,6 +438,10 @@ class ProtIsonet2Refine(ProtIsonet2Base):
             # f'--noise_mode {self.noise_mode.get()}',
             f'--random_rot_weight {self.random_rot_weight.get()}'
         ]
+        if self.batch_mode.get() == BATCH_AUTO:
+            cmd.append('--batch_size auto')
+        else:
+            cmd.append(f'--batch_size {self.batch_size.get()}')
 
         if not ctf_mode == CTF_NONE:
             cmd.append(f'--isCTFflipped {self.isCTFflipped.get()}')
@@ -365,8 +456,8 @@ class ProtIsonet2Refine(ProtIsonet2Base):
                     cmd.append(f'--deconvstrength {self.deconv_strength.get()}')
                     cmd.append(f'--highpassnyquist {self.highpass_nyquist.get()}')
 
-        if self.pretrained_choice:
-            pretrainedPath = self._getPretrainedModelPath(pretrained_model)
+        if self.pretrained_choice.get():
+            pretrainedPath = self._getPretrainedModelIsonet2N2NPath(pretrained_model)
             cmd.append(f'--pretrained_model {pretrainedPath}')
 
         if self.with_preview.get():
@@ -376,9 +467,6 @@ class ProtIsonet2Refine(ProtIsonet2Base):
             cmd.append(f'--mw_weight {self.mw_weight.get()}')
 
         return ' '.join(cmd)
-
-    def getTomoSet(self):
-        return self._getInputTomoSet(MAKE_MASK_PROT)
 
     # --------------------------- INFO functions ------------------------------
 

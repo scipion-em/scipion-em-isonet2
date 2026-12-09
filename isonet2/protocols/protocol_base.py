@@ -27,7 +27,7 @@
 from typing import Union, Optional, List
 
 from isonet2.constants import PREPARE_DATA_PROT, TOMOGRAMS_STAR
-from isonet2.objects import Isonet2Model
+from isonet2.objects import Isonet2ModelN2N, Isonet2ModelIsonet2N2N
 from pwem.protocols import EMProtocol
 from pyworkflow.object import Pointer, String
 from pyworkflow.utils import copyFile
@@ -39,6 +39,12 @@ class ProtIsonet2Base(EMProtocol):
         super().__init__(**kwargs)
         self._tomoFile = String()
         self.tsIdList = String()
+        self.nonMatchingTsIdsMsg = String()
+        self.tomosDict = None
+        self.ctfDict = None
+        self.defocusDict = None 
+
+        
 
     def getTsIdList(self) -> List[str]:
         return self.tsIdList.get().split(' ')
@@ -79,5 +85,28 @@ class ProtIsonet2Base(EMProtocol):
     def setTomoSStarFile(self, val: str) -> None:
         self._tomoFile.set(val)
 
-    def _getPretrainedModelPath(self, pretrained_model: Isonet2Model):
+    def _getPretrainedModelN2NPath(self, pretrained_model: Isonet2ModelN2N):
         return pretrained_model.getPath()
+
+    def _getPretrainedModelIsonet2N2NPath(self, pretrained_model: Isonet2ModelIsonet2N2N):
+        return pretrained_model.getPath()
+
+    def _getDefocusClosestToZeroTilt(self, ctfSeries) -> float:
+        ts = ctfSeries.getTiltSeries()
+        tiltByAcqOrder = {ti.getAcquisitionOrder(): ti.getTiltAngle()
+                        for ti in ts.iterItems() if ti.isEnabled()}
+
+        bestCtf, bestTilt = None, None
+        for ctf in ctfSeries.iterItems():
+            if not ctf.isEnabled():
+                continue
+            tilt = tiltByAcqOrder.get(ctf.getAcquisitionOrder())
+            if tilt is None:
+                continue
+            if bestTilt is None or abs(tilt) < abs(bestTilt):
+                bestCtf, bestTilt = ctf.clone(), tilt   # clone: iterItems reuses the same object
+
+        if bestCtf is None:
+            raise Exception(f'No matching CTF/tilt image found for {ctfSeries.getTsId()}')
+        return 0.5 * (bestCtf.getDefocusU() + bestCtf.getDefocusV())
+

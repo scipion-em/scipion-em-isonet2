@@ -34,7 +34,7 @@ from typing import List
 from isonet2 import Plugin
 from isonet2.constants import PREPARE_DATA_PROT, CTF_NONE, UNET_MEDIUM, L2, ARCH_CHOICES, \
     LOSS_FUNC_CHOICES, CTF_MODE_CHOICES, CFP_MODE_CONSTANT_CLIP, CTF_NETWORK, CTF_WIENER, BATCH_AUTO
-from isonet2.objects import Isonet2Model
+from isonet2.objects import Isonet2ModelN2N
 from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 from pyworkflow.protocol import PointerParam, GPU_LIST, StringParam, EnumParam, BooleanParam, FloatParam, \
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 class Outputobjects(Enum):
-    model = Isonet2Model
+    model = Isonet2ModelN2N
 
 
 class ProtIsonet2Training(ProtIsonet2Base):
@@ -63,10 +63,15 @@ class ProtIsonet2Training(ProtIsonet2Base):
     # --------------------------- DEFINE param functions ----------------------
     def _defineParams(self, form):
         form.addSection(label=Message.LABEL_INPUT)
-        form.addParam(PREPARE_DATA_PROT, PointerParam,
-                      pointerClass='ProtIsonet2PrepareData',
-                      important=True,
-                      label='Isonet2 Prepare data protocol')
+        form.addParam('inTomos', PointerParam,
+                        pointerClass='SetOfTomograms',
+                        label='Tomograms', important=True,
+                        help='Input tomograms with odd-even to train isonet2.')
+
+        form.addParam('inCTFs', PointerParam,
+                        pointerClass='SetOfCTFTomoSeries',
+                        label='CTFs', important=True,
+                        help='Input CTFs to train isonet2.')
 
         form.addParam('pretrained_choice', BooleanParam,
                       label='Load pretrained model',
@@ -75,7 +80,7 @@ class ProtIsonet2Training(ProtIsonet2Base):
                            'ctf_mode, and metrics will be loaded.'
                       )
         form.addParam('pretrained_model', PointerParam,
-                      pointerClass='Isonet2Model',
+                      pointerClass='Isonet2ModelN2N',
                       label='Isonet pretrained model',
                       condition='pretrained_choice',
                       )
@@ -183,6 +188,11 @@ class ProtIsonet2Training(ProtIsonet2Base):
                       allowsNull=False,
                       help='Total subtomograms per optimization step, across all GPUs.'
                       )
+        
+        form.addParam('nSubtomos', IntParam,
+                      allowsNull=True,
+                      label='Number os subtomos for training',
+                      help='If empty, it will be automatically estimated.')
 
         form.addParam('cube_size', IntParam,
                       label='Cube size',
@@ -260,13 +270,78 @@ class ProtIsonet2Training(ProtIsonet2Base):
 
     # -------------------------- STEPS functions ------------------------------
     def _initialize(self):
-        self._copyStar()
-        inputProt = self._getFormAttrib(PREPARE_DATA_PROT)
-        self._copyTsIdList(inputProt)
+        inTomoSet = self.inTomos.get()
+        inCtfSet = self.inCTFs.get()
+        tsIds = set(inTomoSet.getTSIds())
+        ctfTsIds = set(inCtfSet.getTSIds())
+        
+        # Check the common elements
+        matchingTsIds = tsIds & ctfTsIds
+        nonMatchingTsIds = tsIds ^ ctfTsIds
+        if not matchingTsIds:
+            raise Exception('No matching tsIds were found among the given sets of tomograms and CTFs.')
+        if nonMatchingTsIds:
+            msg = f'Some non-matching tsIds were found: {nonMatchingTsIds}'
+            self.nonMatchingTsIdsMsg.set(msg)
+            logger.info(cyanStr(msg))
+            self._store(self.nonMatchingTsIdsMsg)
+        self.tomosDict = {tomo.getTsId(): tomo.clone() for tomo in inTomoSet if tomo.getTsId() in matchingTsIds}
+        self.ctfDict = {ctf.getTsId(): ctf.clone(ignoreAttrs=[]) for ctf in inCtfSet if ctf.getTsId() in matchingTsIds}
+        self.defocusDict = {ctf.getTsId(): self._getDefocusClosestToZeroTilt(ctf)
+                    for ctf in inCtfSet if ctf.getTsId() in matchingTsIds}
+
+
+    def generateTrainingStarFile(self) -> str:
+        """Write the training STAR file (RELION loop format) without external dependencies."""
+        nTomos = len(self.tomosDict)
+        nSubtomos = self.nSubtomos.get()
+        if not nSubtomos:
+            nSubtomos = int(3000 / nTomos)
+
+        labels = ['rlnIndex',
+                  'rlnTomoReconstructedTomogramHalf1',
+                  'rlnTomoReconstructedTomogramHalf2',
+                  'rlnPixelSize',
+                  'rlnDefocus',
+                  'rlnVoltage',
+                  'rlnSphericalAberration',
+                  'rlnAmplitudeContrast',
+                  'rlnTiltMin',
+                  'rlnTiltMax',
+                  'rlnNumberSubtomo']
+
+        rows = []
+        for idx, (tsId, tomo) in enumerate(self.tomosDict.items(), start=1):
+            #ctfModel = self.ctfDict[tsId].getCTFModel()
+            acq = tomo.getAcquisition()
+            fnOdd, fnEven = tomo.getHalfMaps(asList=True)
+            defocus = self.defocusDict[tsId]
+            rows.append([idx, fnOdd, fnEven,
+                         tomo.getSamplingRate(),
+                         defocus,
+                         acq.getVoltage(),
+                         acq.getSphericalAberration(),
+                         acq.getAmplitudeContrast(),
+                         acq.getAngleMin(),
+                         acq.getAngleMax(),
+                         nSubtomos])
+
+        starFile = self._newStarPath()
+        with open(starFile, 'w') as f:
+            f.write('\n# version 30001\n\ndata_\n\nloop_\n')
+            for i, label in enumerate(labels, start=1):
+                f.write(f'_{label} #{i}\n')
+            for row in rows:
+                f.write('\t'.join(str(v) for v in row) + '\n')
+            f.write('\n')
+        return starFile
+
+
 
 
     def trainingStep(self):
         logger.info(cyanStr(f' Training step...'))
+        self.generateTrainingStarFile()
 
         try:
             args = self._generateArguments()
@@ -280,18 +355,17 @@ class ProtIsonet2Training(ProtIsonet2Base):
         tomoStarFile = self._getTomosStarName()
         self.setTomoSStarFile(tomoStarFile)
 
-        protPrepare = self._getFormAttrib(PREPARE_DATA_PROT)
-
         modelFiles = sorted(glob.glob(self._getExtraPath('*_full.pt')), reverse=True)
         if not modelFiles:
             raise Exception('No model was generated by the training. Check the output log for more details.')
 
         for modelFile in modelFiles:
-            model = Isonet2Model(model_file=modelFile)
+            model = Isonet2ModelN2N(model_file=modelFile)
             modelEpoch = removeBaseExt(modelFile).replace(
                 f'network_n2n_{ARCH_CHOICES[self.arch.get()]}_{self.cube_size.get()}_', '')
             self._defineOutputs(**{Outputobjects.model.name + f'_{modelEpoch}': model})
-            self._defineSourceRelation(protPrepare.inTomos, model)
+            self._defineSourceRelation(self.inTomos, model)
+            self._defineSourceRelation(self.inCTFs, model)
             if self.pretrained_choice.get():
                 self._defineSourceRelation(self.pretrained_model, model)
         self._store()
@@ -349,7 +423,7 @@ class ProtIsonet2Training(ProtIsonet2Base):
                     cmd.append(f'--highpassnyquist {self.highpass_nyquist.get()}')
 
         if self.pretrained_choice:
-            pretrainedPath = self._getPretrainedModelPath(pretrained_model)
+            pretrainedPath = self._getPretrainedModelN2NPath(pretrained_model)
             cmd.append(f'--pretrained_model {pretrainedPath}')
 
         if self.with_preview.get():
@@ -384,6 +458,10 @@ class ProtIsonet2Training(ProtIsonet2Base):
 
         if not (0 <= highpass < 1):
             valmsg.append('Highpass Nyquist must be between 0 and 1.')
+
+        nSubtomos = self.nSubtomos.get()
+        if nSubtomos is not None and nSubtomos <= 0:
+            valmsg.append('Number of subtomos for training must be greater than zero (or empty for automatic).')
 
         if self.ctf_mode.get() != CTF_NONE:
             if not self.isCTFflipped.get() and not self.do_phaseflip_input.get():
