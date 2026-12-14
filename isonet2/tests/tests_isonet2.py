@@ -299,7 +299,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
                             expectedSRate=self.sRate,
                             expectedDimensions=self.expectedTomoDims)
 
-    def _runIsonet2Refine(self, inTomoSet: SetOfTomograms, inCtfSet: SetOfCTFTomoSeries,
+    def _runIsonet2Refine(self, inTomoSet: SetOfTomograms, inCtfSet: SetOfCTFTomoSeries, inTomoMasks: SetOfTomoMasks,
                           pretrained_choice: bool = False,
                           model: Isonet2ModelIsonet2N2N = None) \
             -> Optional[Isonet2ModelIsonet2N2N]:
@@ -307,6 +307,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
         protRefine = self.newProtocol(ProtIsonet2Refine,
                                       inTomos=inTomoSet,
                                       inCTFs=inCtfSet,
+                                      inTomoMask=inTomoMasks,
                                       epochs=1,
                                       save_interval=1,
                                       pretrained_choice=pretrained_choice,
@@ -354,11 +355,13 @@ class TestIsonet2(TestBaseCentralizedLayer):
         if pretrained_choice:
             modelRefine = self._runIsonet2Refine(inTomoSet=setofTomos,
                                                  inCtfSet=inCtfSet,
+                                                 inTomoMask=setofTomoMasks,
                                                  pretrained_choice=True,
                                                  model=modelTraining)
         else:
             modelRefine = self._runIsonet2Refine(inTomoSet=inTomoSet,
-                                                 inCtfSet=inCtfSet)
+                                                 inCtfSet=inCtfSet,
+                                                 inTomoMask=setofTomoMasks)
         # Check the refine model
         self._checkModel(modelRefine)
         # Run Predict
@@ -380,7 +383,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
         self._runTestIsonet2(inCtfSet=importedCtfs,
                              inTomoSet=tomosOddEven,
                              ctfSetMsg=self.EXC_VIEWS
-                            )
+                             )
 
     # def testIsonet2_EV_Ts(self):
     #     importedTs, importedCtfs = self._runPreviousProtocols(eVTs=True)
@@ -395,7 +398,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
         self._runTestIsonet2(inCtfSet=ctfSetReStacked,
                              inTomoSet=tomosOddEven,
                              ctfSetMsg=self.RE_STACKED
-                            )
+                             )
 
     # def testIsonet2_EV_Restacked_Ts(self):
     #     importedTs, importedCtfs = self._runPreviousProtocols(eVTs=True)
