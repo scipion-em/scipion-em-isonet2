@@ -343,7 +343,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
                                                  isCTFflipped=phase_flip_choice,
                                                  inCtfSet=inCtfSet)
         else:
-            setofTomos = self._runIsonet2Predict(inTomos=inTomoSet, model=modelTraining)
+            setofTomos = self._runIsonet2Predict(inTomoSet=inTomoSet, model=modelTraining)
         # Check the tomograms
         self._checkSetOfTomos(setofTomos)
         # Run MakeMask
