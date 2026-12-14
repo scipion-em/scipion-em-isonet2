@@ -355,13 +355,13 @@ class TestIsonet2(TestBaseCentralizedLayer):
         if pretrained_choice:
             modelRefine = self._runIsonet2Refine(inTomoSet=setofTomos,
                                                  inCtfSet=inCtfSet,
-                                                 inTomoMask=setofTomoMasks,
+                                                 inTomoMasks=setofTomoMasks,
                                                  pretrained_choice=True,
                                                  model=modelTraining)
         else:
             modelRefine = self._runIsonet2Refine(inTomoSet=inTomoSet,
                                                  inCtfSet=inCtfSet,
-                                                 inTomoMask=setofTomoMasks)
+                                                 inTomoMasks=setofTomoMasks)
         # Check the refine model
         self._checkModel(modelRefine)
         # Run Predict
