@@ -333,14 +333,13 @@ class TestIsonet2(TestBaseCentralizedLayer):
         # self._checkStar(protPrepareData)
 
         # Run Training (Denoise)
-        modelTraining = self._runIsonet2Training(inTomoSet=inTomoSet, inCtfSet=inCtfSet, ctfSetMsg=ctfSetMsg,
-                                                 pretrained_choice=pretrained_choice)
+        modelTraining = self._runIsonet2Training(inTomoSet=inTomoSet, inCtfSet=inCtfSet, ctfSetMsg=ctfSetMsg)
         # Check the training model
         self._checkModel(modelTraining)
         # Run Predict
         print(magentaStr(f"\n==> Training step ==> Predict step"))
         if phase_flip_choice:
-            setofTomos = self._runIsonet2Predict(inTomos=inTomoSet, model=modelTraining,
+            setofTomos = self._runIsonet2Predict(inTomoSet=inTomoSet, model=modelTraining,
                                                  isCTFflipped=phase_flip_choice,
                                                  inCtfSet=inCtfSet)
         else:
@@ -365,7 +364,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
         # Run Predict
         print(magentaStr(
             f"\n==> Prepare Data ==> Training step ==> Predict step ==> Make mask step ==> Refine step ==> Predict step"))
-        setofTomos = self._runIsonet2Predict(inTomos=inTomoSet, model=modelRefine)
+        setofTomos = self._runIsonet2Predict(inTomoSet=inTomoSet, model=modelRefine)
         # Check the tomograms
         self._checkSetOfTomos(setofTomos)
 
