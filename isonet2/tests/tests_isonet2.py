@@ -30,7 +30,7 @@ from typing import Tuple, Union, List, Optional
 from cistem.protocols import CistemProtTsCtffind
 from imod.constants import OUTPUT_TILTSERIES_NAME
 from imod.protocols import ProtImodExcludeViews
-from isonet2.objects import Isonet2Model
+from isonet2.objects import Isonet2ModelN2N, Isonet2ModelIsonet2N2N
 from isonet2.protocols import ProtIsonet2PrepareData, ProtIsonet2Training, ProtIsonet2Predict, ProtIsonet2MakeMask, \
     ProtIsonet2Refine
 
@@ -80,13 +80,13 @@ class TestIsonet2(TestBaseCentralizedLayer):
         importedCtfs = cls._runImportCtf(importedTs)
         if eVCtf:
             cls._excludeSetViews(importedCtfs, excludedViewsDict=cls.ctfExcludedViewsDict)
-        cls.tomosOddEven = cls._runImportTomograms()
+        tomosOddEven = cls._runImportTomograms()
         cls.setOfInputTomoMasks = None
         if importTomoMasks:
-            cls.setOfInputTomoMasks = cls._runImportTomoMasks(cls.tomosOddEven)
+            cls.setOfInputTomoMasks = cls._runImportTomoMasks(tomosOddEven)
         print(
             cyanStr('\n-------------------------------- PREVIOUS PROTOCOLS FINISHED ---------------------------------'))
-        return importedTs, importedCtfs
+        return importedCtfs, tomosOddEven
 
     @classmethod
     def _excludeSetViews(cls,
@@ -207,35 +207,40 @@ class TestIsonet2(TestBaseCentralizedLayer):
         # Estimate the CTF using the re-stacked TS
         return cls._runCistemEstimateCtf(reStackedTsSet)
 
-    def _runIsonet2PrepareData(self,
-                               inCtfSet: SetOfCTFTomoSeries,
-                               inTsSet: SetOfTiltSeries,
-                               ctfSetMsg: str,
-                               tsSetMsg: str) -> ProtIsonet2PrepareData:
-        print(magentaStr(f"\n==> Running the Prepare Data:"
-                         f"\n\t- CTFs: {ctfSetMsg}"
-                         f"\n\t- Tilt-series = {tsSetMsg}"))
-        protPrepareData = self.newProtocol(ProtIsonet2PrepareData,
-                                           inTomos=self.tomosOddEven,
-                                           inCtfSet=inCtfSet,
-                                           inTsSet=inTsSet,
-                                           tomoMasks=self.setOfInputTomoMasks
-                                           )
-        objLabel = f'Isonet2 - Prepare Data: ts {tsSetMsg}, ctf {ctfSetMsg}'
-        protPrepareData.setObjLabel(objLabel)
-        self.launchProtocol(protPrepareData)
-        return protPrepareData
+    # def _runIsonet2PrepareData(self,
+    #                            inCtfSet: SetOfCTFTomoSeries,
+    #                            inTsSet: SetOfTiltSeries,
+    #                            ctfSetMsg: str,
+    #                            tsSetMsg: str) -> ProtIsonet2PrepareData:
+    #     print(magentaStr(f"\n==> Running the Prepare Data:"
+    #                      f"\n\t- CTFs: {ctfSetMsg}"
+    #                      f"\n\t- Tilt-series = {tsSetMsg}"))
+    #     protPrepareData = self.newProtocol(ProtIsonet2PrepareData,
+    #                                        inTomos=self.tomosOddEven,
+    #                                        inCtfSet=inCtfSet,
+    #                                        inTsSet=inTsSet,
+    #                                        tomoMasks=self.setOfInputTomoMasks
+    #                                        )
+    #     objLabel = f'Isonet2 - Prepare Data: ts {tsSetMsg}, ctf {ctfSetMsg}'
+    #     protPrepareData.setObjLabel(objLabel)
+    #     self.launchProtocol(protPrepareData)
+    #     return protPrepareData
 
-    def _checkStar(self, protPrepareData: ProtIsonet2PrepareData) -> None:
-        starFile = protPrepareData.getTomoStarFile()
-        self.assertTrue(os.path.exists(starFile), f'{starFile} was not generated')  # check if the star file exists
+    # def _checkStar(self, protPrepareData: ProtIsonet2PrepareData) -> None:
+    #     starFile = protPrepareData.getTomoStarFile()
+    #     self.assertTrue(os.path.exists(starFile), f'{starFile} was not generated')  # check if the star file exists
 
-    def _runIsonet2Training(self, inProt: ProtIsonet2PrepareData, pretrained_choice: bool = False,
-                            model: Isonet2Model = None) \
-            -> Optional[Isonet2Model]:
-        print(magentaStr(f"\n==> Prepare Data ==> Training step"))
+    def _runIsonet2Training(self, ctfSetMsg: str, inTomoSet: SetOfTomograms,
+                            inCtfSet: SetOfCTFTomoSeries,
+                            pretrained_choice: bool = False,
+                            model: Isonet2ModelN2N = None) \
+            -> Optional[Isonet2ModelN2N]:
+        print(magentaStr(f"\n==> Running the Training Step:"
+                         f"\n\t- CTFs: {ctfSetMsg}"))
+        print(magentaStr(f"\n==> Training step"))
         protTraining = self.newProtocol(ProtIsonet2Training,
-                                        prepDataProt=inProt,
+                                        inTomos=inTomoSet,
+                                        inCTFs=inCtfSet,
                                         epochs=1,
                                         save_interval=1,
                                         pretrained_choice=pretrained_choice,
@@ -246,21 +251,24 @@ class TestIsonet2(TestBaseCentralizedLayer):
         modelTraining = getattr(protTraining, modelName, None)
         return modelTraining
 
-    def _checkModel(self, model: Isonet2Model) -> None:
+    def _checkModel(self, model: Isonet2ModelN2N) -> None:
         # Check the Model
         self.assertIsNotNone(model, 'The training did not produce the final model')  # check if the output exists
         modelPath = model.getPath()
         self.assertTrue(os.path.exists(modelPath), f'{modelPath} does not exist')  # check if the file exists
 
-    def _runIsonet2Predict(self, inProt: Union[ProtIsonet2PrepareData, ProtIsonet2Refine], model: Isonet2Model) \
-            -> Tuple[ProtIsonet2Predict, Optional[SetOfTomograms]]:
+    def _runIsonet2Predict(self, inTomoSet: SetOfTomograms, model: Union[Isonet2ModelN2N, Isonet2ModelIsonet2N2N],
+                           phase_flip_choice: bool = False, inCtfSet: SetOfCTFTomoSeries = None) \
+            -> Optional[SetOfTomograms]:
         protPredict = self.newProtocol(ProtIsonet2Predict,
-                                       inProt=inProt,
-                                       model=model
+                                       inTomos=inTomoSet,
+                                       model=model,
+                                       isCTFflipped=phase_flip_choice,
+                                       inCTFs=inCtfSet
                                        )
         self.launchProtocol(protPredict)
         setofTomos = getattr(protPredict, protPredict._possibleOutputs.tomograms.name, None)
-        return protPredict, setofTomos
+        return setofTomos
 
     def _checkSetOfTomos(self, setOfTomos: SetOfTomograms, expectedSize: int = 2) -> None:
         # Check the Tomograms
@@ -274,15 +282,15 @@ class TestIsonet2(TestBaseCentralizedLayer):
                             testSetAcqObj=acq,
                             testAcqObj=acq)
 
-    def _runIsonet2MakeMask(self, inProt: ProtIsonet2Predict, tomo_idx: str = 'None') \
-            -> Tuple[ProtIsonet2MakeMask, Optional[SetOfTomoMasks]]:
-        print(magentaStr(f"\n==> Prepare Data ==> Training step ==> Predict step ==> Make mask step"))
+    def _runIsonet2MakeMask(self, inTomoSet: SetOfTomograms) \
+            -> Optional[SetOfTomoMasks]:
+        print(magentaStr(f"\nTraining step ==> Predict step ==> Make mask step"))
         protMakeMask = self.newProtocol(ProtIsonet2MakeMask,
-                                        predictProt=inProt,
-                                        tomo_idx=tomo_idx)
+                                        inTomos=inTomoSet
+                                        )
         self.launchProtocol(protMakeMask)
         setofTomoMasks = getattr(protMakeMask, protMakeMask._possibleOutputs.masks.name, None)
-        return protMakeMask, setofTomoMasks
+        return setofTomoMasks
 
     def _checkSetOfMasks(self, setofTomoMasks: SetOfTomoMasks, expectedSize: int = 2) -> None:
         # Check the set of tomoMask generated by ProtIsonet2MakeMask
@@ -291,12 +299,14 @@ class TestIsonet2(TestBaseCentralizedLayer):
                             expectedSRate=self.sRate,
                             expectedDimensions=self.expectedTomoDims)
 
-    def _runIsonet2Refine(self, inProt: ProtIsonet2MakeMask, pretrained_choice: bool = False,
-                          model: Isonet2Model = None) \
-            -> Tuple[ProtIsonet2Refine, Optional[Isonet2Model]]:
-        print(magentaStr(f"\n==> Prepare Data ==> Training step ==> Predict step ==> Make mask step ==> Refine step"))
+    def _runIsonet2Refine(self, inTomoSet: SetOfTomograms, inCtfSet: SetOfCTFTomoSeries,
+                          pretrained_choice: bool = False,
+                          model: Isonet2ModelIsonet2N2N = None) \
+            -> Optional[Isonet2ModelIsonet2N2N]:
+        print(magentaStr(f"\nTraining step ==> Predict step ==> Make mask step ==> Refine step"))
         protRefine = self.newProtocol(ProtIsonet2Refine,
-                                      makeMaskProt=inProt,
+                                      inTomos=inTomoSet,
+                                      inCTFs=inCtfSet,
                                       epochs=1,
                                       save_interval=1,
                                       pretrained_choice=pretrained_choice,
@@ -305,69 +315,73 @@ class TestIsonet2(TestBaseCentralizedLayer):
         self.launchProtocol(protRefine)
         modelName = f'{protRefine._possibleOutputs.model.name}_full'
         modelRefine = getattr(protRefine, modelName, None)
-        return protRefine, modelRefine
+        return modelRefine
 
     # TEST
     def _runTestIsonet2(self,
                         inCtfSet: SetOfCTFTomoSeries,
-                        inTsSet: SetOfTiltSeries,
+                        inTomoSet: SetOfTomograms,
                         ctfSetMsg: str,
-                        tsSetMsg: str,
                         pretrained_choice: bool = False,
-                        tomo_idx: str = 'None') -> None:
+                        phase_flip_choice: bool = False) -> None:
         # Run Prepare Data
-        protPrepareData = self._runIsonet2PrepareData(inCtfSet=inCtfSet,
-                                                      inTsSet=inTsSet,
-                                                      ctfSetMsg=ctfSetMsg,
-                                                      tsSetMsg=tsSetMsg)
+        # protPrepareData = self._runIsonet2PrepareData(inCtfSet=inCtfSet,
+        #                                               inTsSet=inTsSet,
+        #                                               ctfSetMsg=ctfSetMsg,
+        #                                               tsSetMsg=tsSetMsg)
         # Check if the star file was generated
-        self._checkStar(protPrepareData)
+        # self._checkStar(protPrepareData)
+
         # Run Training (Denoise)
-        modelTraining = self._runIsonet2Training(protPrepareData)
+        modelTraining = self._runIsonet2Training(inTomoSet=inTomoSet, inCtfSet=inCtfSet, ctfSetMsg=ctfSetMsg,
+                                                 pretrained_choice=pretrained_choice)
         # Check the training model
         self._checkModel(modelTraining)
         # Run Predict
-        print(magentaStr(f"\n==> Prepare Data ==> Training step ==> Predict step"))
-        protPredict, setofTomos = self._runIsonet2Predict(protPrepareData, modelTraining)
+        print(magentaStr(f"\n==> Training step ==> Predict step"))
+        if phase_flip_choice:
+            setofTomos = self._runIsonet2Predict(inTomos=inTomoSet, model=modelTraining,
+                                                 isCTFflipped=phase_flip_choice,
+                                                 inCtfSet=inCtfSet)
+        else:
+            setofTomos = self._runIsonet2Predict(inTomos=inTomoSet, model=modelTraining)
         # Check the tomograms
         self._checkSetOfTomos(setofTomos)
         # Run MakeMask
-        if tomo_idx == 'None':
-            protMakeMask, setofTomoMasks = self._runIsonet2MakeMask(protPredict, tomo_idx='None')
-            # Check the masks
-            self._checkSetOfMasks(setofTomoMasks)
-        else:
-            protMakeMask, setofTomoMasks = self._runIsonet2MakeMask(protPredict, tomo_idx='1')
-            # Check the masks
-            self._checkSetOfMasks(setofTomoMasks, expectedSize=1)
+        setofTomoMasks = self._runIsonet2MakeMask(inTomoSet=inTomoSet)
+        # Check the masks
+        self._checkSetOfMasks(setofTomoMasks)
         # Run Refine
         if pretrained_choice:
-            protRefine, modelRefine = self._runIsonet2Refine(protMakeMask,
-                                                             pretrained_choice=True,
-                                                             model=modelTraining)
+            modelRefine = self._runIsonet2Refine(inTomoSet=inTomoSet,
+                                                 inCtfSet=inCtfSet,
+                                                 pretrained_choice=True,
+                                                 model=modelTraining)
         else:
-            protRefine, modelRefine = self._runIsonet2Refine(protMakeMask)
+            modelRefine = self._runIsonet2Refine(inTomoSet=inTomoSet,
+                                                 inCtfSet=inCtfSet)
         # Check the refine model
         self._checkModel(modelRefine)
         # Run Predict
-        print(magentaStr(f"\n==> Prepare Data ==> Training step ==> Predict step ==> Make mask step ==> Refine step ==> Predict step"))
-        protPredict, setofTomos = self._runIsonet2Predict(protRefine, modelRefine)
+        print(magentaStr(
+            f"\n==> Prepare Data ==> Training step ==> Predict step ==> Make mask step ==> Refine step ==> Predict step"))
+        setofTomos = self._runIsonet2Predict(inTomos=inTomoSet, model=modelRefine)
         # Check the tomograms
         self._checkSetOfTomos(setofTomos)
 
     def testIsonet2(self):
-        importedTs, importedCtfs = self._runPreviousProtocols()
+        importedCtfs, tomosOddEven = self._runPreviousProtocols()
         self._runTestIsonet2(inCtfSet=importedCtfs,
-                             inTsSet=importedTs,
-                             ctfSetMsg=self.UNMODIFIED,
-                             tsSetMsg=self.UNMODIFIED)
+                             inTomoSet=tomosOddEven,
+                             ctfSetMsg=self.UNMODIFIED
+                             )
 
     def testIsonet2_EV_Ctf(self):
-        importedTs, importedCtfs = self._runPreviousProtocols(eVCtf=True)
+        importedCtfs, tomosOddEven = self._runPreviousProtocols(eVCtf=True)
         self._runTestIsonet2(inCtfSet=importedCtfs,
-                             inTsSet=importedTs,
-                             ctfSetMsg=self.EXC_VIEWS,
-                             tsSetMsg=self.UNMODIFIED)
+                             inTomoSet=tomosOddEven,
+                             ctfSetMsg=self.EXC_VIEWS
+                            )
 
     # def testIsonet2_EV_Ts(self):
     #     importedTs, importedCtfs = self._runPreviousProtocols(eVTs=True)
@@ -377,12 +391,12 @@ class TestIsonet2(TestBaseCentralizedLayer):
     #                          tsSetMsg=self.EXC_VIEWS)
 
     def testIsonet2_EV_Restacked_Ctf(self):
-        importedTs, _ = self._runPreviousProtocols()
+        _, tomosOddEven = self._runPreviousProtocols()
         ctfSetReStacked = self._genReStackedCtf()  # Gen a CTF estimated on a re-stacked TS
         self._runTestIsonet2(inCtfSet=ctfSetReStacked,
-                             inTsSet=importedTs,
-                             ctfSetMsg=self.EXC_VIEWS,
-                             tsSetMsg=self.UNMODIFIED)
+                             inTomoSet=tomosOddEven,
+                             ctfSetMsg=self.RE_STACKED
+                            )
 
     # def testIsonet2_EV_Restacked_Ts(self):
     #     importedTs, importedCtfs = self._runPreviousProtocols(eVTs=True)
@@ -392,28 +406,27 @@ class TestIsonet2(TestBaseCentralizedLayer):
     #                          ctfSetMsg=self.UNMODIFIED,
     #                          tsSetMsg=self.EXC_VIEWS)
 
-    # Test using a set of Tomo Masks as one of the inputs of prepare data
-    def testIsonet2_TomoMasks(self):
-        importedTs, importedCtfs = self._runPreviousProtocols(importTomoMasks=True)
-        self._runTestIsonet2(inCtfSet=importedCtfs,
-                             inTsSet=importedTs,
-                             ctfSetMsg=self.UNMODIFIED,
-                             tsSetMsg=self.UNMODIFIED)
+    # # Test using a set of Tomo Masks as one of the inputs
+    # def testIsonet2_TomoMasks(self):
+    #     importedCtfs,  tomosOddEven = self._runPreviousProtocols(importTomoMasks=True)
+    #     self._runTestIsonet2(inCtfSet=importedCtfs,
+    #                          inTomoSet=tomosOddEven,
+    #                          ctfSetMsg=self.UNMODIFIED,
+    #                          tsSetMsg=self.UNMODIFIED)
 
     # Test using a pre-trained model in the Refine step
     def testIsonet2_Refine_Pretrained(self):
-        importedTs, importedCtfs = self._runPreviousProtocols()
+        importedCtfs, tomosOddEven = self._runPreviousProtocols()
         self._runTestIsonet2(inCtfSet=importedCtfs,
-                             inTsSet=importedTs,
+                             inTomoSet=tomosOddEven,
                              ctfSetMsg=self.UNMODIFIED,
-                             tsSetMsg=self.UNMODIFIED,
                              pretrained_choice=True)
 
-    # Test using a subset of tomos to generate the masks in the Make_mask protocol
-    def testIsonet2_makeMaskSubset(self):
-        importedTs, importedCtfs = self._runPreviousProtocols()
-        self._runTestIsonet2(inCtfSet=importedCtfs,
-                             inTsSet=importedTs,
-                             ctfSetMsg=self.UNMODIFIED,
-                             tsSetMsg=self.UNMODIFIED,
-                             tomo_idx='1')
+    # # Test using a subset of tomos to generate the masks in the Make_mask protocol
+    # def testIsonet2_makeMaskSubset(self):
+    #     importedCtfs,  tomosOddEven = self._runPreviousProtocols()
+    #     self._runTestIsonet2(inCtfSet=importedCtfs,
+    #                          inTomoSet=tomosOddEven,
+    #                          ctfSetMsg=self.UNMODIFIED,
+    #                          tsSetMsg=self.UNMODIFIED,
+    #                          tomo_idx='1')
