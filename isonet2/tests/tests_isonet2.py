@@ -347,12 +347,12 @@ class TestIsonet2(TestBaseCentralizedLayer):
         # Check the tomograms
         self._checkSetOfTomos(setofTomos)
         # Run MakeMask
-        setofTomoMasks = self._runIsonet2MakeMask(inTomoSet=inTomoSet)
+        setofTomoMasks = self._runIsonet2MakeMask(inTomoSet=setofTomos)
         # Check the masks
         self._checkSetOfMasks(setofTomoMasks)
         # Run Refine
         if pretrained_choice:
-            modelRefine = self._runIsonet2Refine(inTomoSet=inTomoSet,
+            modelRefine = self._runIsonet2Refine(inTomoSet=setofTomos,
                                                  inCtfSet=inCtfSet,
                                                  pretrained_choice=True,
                                                  model=modelTraining)
@@ -364,7 +364,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
         # Run Predict
         print(magentaStr(
             f"\n==> Prepare Data ==> Training step ==> Predict step ==> Make mask step ==> Refine step ==> Predict step"))
-        setofTomos = self._runIsonet2Predict(inTomoSet=inTomoSet, model=modelRefine)
+        setofTomos = self._runIsonet2Predict(inTomoSet=setofTomos, model=modelRefine)
         # Check the tomograms
         self._checkSetOfTomos(setofTomos)
 
