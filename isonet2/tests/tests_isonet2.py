@@ -45,6 +45,9 @@ from tomo.protocols.protocol_import_tomograms import OUTPUT_NAME
 from tomo.tests import DataSetRe4STATuto, RE4_STA_TUTO, EMPIAR_10491_ODD_EVEN, tiltStep, DataSetEmd10491_Odd_Even
 from tomo.tests.test_base_centralized_layer import TestBaseCentralizedLayer
 
+#TODO
+#add the description to the tests
+
 TS_1 = 'TS_1'
 TS_32 = 'TS_32'
 
@@ -207,28 +210,6 @@ class TestIsonet2(TestBaseCentralizedLayer):
         # Estimate the CTF using the re-stacked TS
         return cls._runCistemEstimateCtf(reStackedTsSet)
 
-    # def _runIsonet2PrepareData(self,
-    #                            inCtfSet: SetOfCTFTomoSeries,
-    #                            inTsSet: SetOfTiltSeries,
-    #                            ctfSetMsg: str,
-    #                            tsSetMsg: str) -> ProtIsonet2PrepareData:
-    #     print(magentaStr(f"\n==> Running the Prepare Data:"
-    #                      f"\n\t- CTFs: {ctfSetMsg}"
-    #                      f"\n\t- Tilt-series = {tsSetMsg}"))
-    #     protPrepareData = self.newProtocol(ProtIsonet2PrepareData,
-    #                                        inTomos=self.tomosOddEven,
-    #                                        inCtfSet=inCtfSet,
-    #                                        inTsSet=inTsSet,
-    #                                        tomoMasks=self.setOfInputTomoMasks
-    #                                        )
-    #     objLabel = f'Isonet2 - Prepare Data: ts {tsSetMsg}, ctf {ctfSetMsg}'
-    #     protPrepareData.setObjLabel(objLabel)
-    #     self.launchProtocol(protPrepareData)
-    #     return protPrepareData
-
-    # def _checkStar(self, protPrepareData: ProtIsonet2PrepareData) -> None:
-    #     starFile = protPrepareData.getTomoStarFile()
-    #     self.assertTrue(os.path.exists(starFile), f'{starFile} was not generated')  # check if the star file exists
 
     def _runIsonet2Training(self, ctfSetMsg: str, inTomoSet: SetOfTomograms,
                             inCtfSet: SetOfCTFTomoSeries,
