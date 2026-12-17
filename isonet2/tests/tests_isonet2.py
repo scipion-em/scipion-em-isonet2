@@ -322,7 +322,7 @@ class TestIsonet2(TestBaseCentralizedLayer):
         print(magentaStr(f"\n==> Training step ==> Predict step"))
         if phase_flip_choice:
             setofTomos = self._runIsonet2Predict(inTomoSet=inTomoSet, model=modelTraining,
-                                                 isCTFflipped=phase_flip_choice,
+                                                 phase_flip_choice=phase_flip_choice,
                                                  inCtfSet=inCtfSet)
         else:
             setofTomos = self._runIsonet2Predict(inTomoSet=inTomoSet, model=modelTraining)

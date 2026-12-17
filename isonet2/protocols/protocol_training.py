@@ -26,7 +26,6 @@
 # **************************************************************************
 import glob
 import logging
-import traceback
 from enum import Enum
 from os.path import join
 from typing import List
@@ -39,7 +38,7 @@ from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 from pyworkflow.protocol import PointerParam, GPU_LIST, StringParam, EnumParam, BooleanParam, FloatParam, \
     LEVEL_ADVANCED, IntParam, GT, GE
-from pyworkflow.utils import Message, cyanStr, redStr, removeBaseExt
+from pyworkflow.utils import Message, cyanStr, removeBaseExt
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +75,9 @@ class ProtIsonet2Training(ProtIsonet2Base):
         form.addParam('pretrained_choice', BooleanParam,
                       label='Load pretrained model',
                       default=False,
-                      help='Pretrained model to continue training. Previous method, architecture, cube_size, '
-                           'ctf_mode, and metrics will be loaded.'
+                      help='Pretrained model to continue training. Its weights and metrics will be loaded. The '
+                           'architecture (Training Parameters, advanced) must be the same as the one of the '
+                           'pretrained model. The rest of the parameters are taken from this form.'
                       )
         form.addParam('pretrained_model', PointerParam,
                       pointerClass='Isonet2ModelN2N',
@@ -343,12 +343,8 @@ class ProtIsonet2Training(ProtIsonet2Base):
         logger.info(cyanStr(f' Training step...'))
         self.generateTrainingStarFile()
 
-        try:
-            args = self._generateArguments()
-            Plugin.runIsonet2(self, args, useGpu=True)
-        except Exception as e:
-            logger.error(redStr(f'Denoise training failed with the exception -> {e}'))
-            logger.error(traceback.format_exc())
+        args = self._generateArguments()
+        Plugin.runIsonet2(self, args, useGpu=True)
 
 
     def createOutputStep(self):
@@ -439,7 +435,7 @@ class ProtIsonet2Training(ProtIsonet2Base):
     # --------------------------- INFO functions ------------------------------
 
     def _validate(self) -> List[str]:
-        valmsg = []
+        valmsg = self._validatePretrainedArch()
         cube_size = self.cube_size.get()
         lr = self.learning_rate.get()
         lr_min = self.learning_rate_min.get()

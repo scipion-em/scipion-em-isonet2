@@ -24,20 +24,20 @@
 # *  e-mail address 'scipion@cnb.csic.es'
 # *
 # **************************************************************************
-import glob
 import logging
-import traceback
 from enum import Enum
-from os.path import exists
+from os.path import basename, exists, splitext
+from typing import List
 
 from isonet2 import Plugin
+from isonet2.constants import ARCH_CHOICES, CTF_NONE
 from isonet2.objects import Isonet2ModelN2N, Isonet2ModelIsonet2N2N
 
 from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 
 from pyworkflow.protocol import PointerParam, GPU_LIST, StringParam, BooleanParam, FloatParam, GT, IntParam, EnumParam
-from pyworkflow.utils import Message, cyanStr, redStr
+from pyworkflow.utils import Message, cyanStr
 from tomo.objects import SetOfTomograms, Tomogram
 
 logger = logging.getLogger(__name__)
@@ -89,9 +89,11 @@ class ProtIsonet2Predict(ProtIsonet2Base):
                       )
         form.addParam('inCTFs', PointerParam,
                       pointerClass='SetOfCTFTomoSeries',
-                      condition='isCTFflipped',
+                      condition='not isCTFflipped',
+                      allowsNull=True,
                       label='CTFs',
-                      help='Input CTFs to train isonet2.')
+                      help='Used to get the defocus of each tomogram. Required if the model was trained with a CTF '
+                           'mode other than "None" and the tomograms are not phase-flipped.')
         
         form.addParam('padding_factor', FloatParam,
                       label='Padding factor',
@@ -119,7 +121,8 @@ class ProtIsonet2Predict(ProtIsonet2Base):
         inTomoSet = self.inTomos.get()
         tsIds = set(inTomoSet.getTSIds())
         ctfTsIds = tsIds.copy()
-        if self.isCTFflipped:
+        withCtf = self._useCtf()
+        if withCtf:
             inCtfSet = self.inCTFs.get()
             ctfTsIds = set(inCtfSet.getTSIds())
         
@@ -134,7 +137,7 @@ class ProtIsonet2Predict(ProtIsonet2Base):
             logger.info(cyanStr(msg))
             self._store(self.nonMatchingTsIdsMsg)
         self.tomosDict = {tomo.getTsId(): tomo.clone() for tomo in inTomoSet if tomo.getTsId() in matchingTsIds}
-        if self.isCTFflipped:
+        if withCtf:
             self.ctfDict = {ctf.getTsId(): ctf.clone(ignoreAttrs=[]) for ctf in inCtfSet if ctf.getTsId() in matchingTsIds}
             self.defocusDict = {ctf.getTsId(): self._getDefocusClosestToZeroTilt(ctf)
                         for ctf in inCtfSet if ctf.getTsId() in matchingTsIds}
@@ -142,16 +145,12 @@ class ProtIsonet2Predict(ProtIsonet2Base):
     def predictStep(self):
         logger.info(cyanStr(f' Predict step...'))
 
-        try:
-            args = self._generateArguments()
-            Plugin.runIsonet2(self, args, useGpu=True)
-        except Exception as e:
-            logger.error(redStr(f'Predict step failed with the exception -> {e}'))
-            logger.error(traceback.format_exc())
+        args = self._generateArguments()
+        Plugin.runIsonet2(self, args, useGpu=True)
 
     def generatePredictStarFile(self) -> str:
         
-        withCtf = self.isCTFflipped.get()
+        withCtf = self._useCtf()
 
         labels = ['rlnIndex',
                   'rlnTomoReconstructedTomogramHalf1',
@@ -184,6 +183,7 @@ class ProtIsonet2Predict(ProtIsonet2Base):
                         acq.getAmplitudeContrast()]
             rows.append(row)
 
+        self._checkUniqueNames({tsId: tomo.getHalfMaps(asList=True)[0] for tsId, tomo in self.tomosDict.items()})
         starFile = self._newStarPath()
         with open(starFile, 'w') as f:
             f.write('\n# version 30001\n\ndata_\n\nloop_\n')
@@ -206,12 +206,32 @@ class ProtIsonet2Predict(ProtIsonet2Base):
         self._defineOutputs(**{self._possibleOutputs.tomograms.name: outTomoSet})
         self._defineSourceRelation(self.inTomos, outTomoSet)
         self._defineSourceRelation(self.model,outTomoSet)
-        if self.isCTFflipped:
+        if self._useCtf():
             self._defineSourceRelation(self.inCTFs,outTomoSet)
 
 
 
     # -------------------------- UTILS functions ------------------------------
+    def _useCtf(self) -> bool:
+        """The defocus is only needed to correct the CTF sign of tomograms that are not phase-flipped."""
+        return not self.isCTFflipped.get() and self.inCTFs.get() is not None
+
+    def _getOutputPrefix(self) -> str:
+        return 'denoised' if isinstance(self.model.get(), Isonet2ModelN2N) else 'corrected'
+
+    def _getPredictedFile(self, tomo: Tomogram) -> str:
+        """IsoNet2 names the results {prefix}_{method}_{arch}_{basename of the first half map}.mrc. The architecture
+        is stored inside the model file, so all of them are checked. The whole name is compared because a tsId
+        may be contained in another one, e.g. Position_11 and Position_11_3."""
+        method = 'n2n' if isinstance(self.model.get(), Isonet2ModelN2N) else 'isonet2-n2n'
+        halfName = splitext(basename(tomo.getHalfMaps(asList=True)[0]))[0]
+        for arch in ARCH_CHOICES:
+            tomoFile = self._getExtraPath(f'{self._getOutputPrefix()}_{method}_{arch}_{halfName}.mrc')
+            if exists(tomoFile):
+                return tomoFile
+        raise Exception(f'tsId = {tomo.getTsId()}: the predicted tomogram was not found. '
+                        f'Check the output log for more details.')
+
     def _getModelPath(self, model: Isonet2ModelN2N) -> str:
         return model.getPath()
 
@@ -239,36 +259,31 @@ class ProtIsonet2Predict(ProtIsonet2Base):
         if self.isCTFflipped.get():
             cmd.append('--isCTFflipped')
 
-        if isinstance(self.model.get(), Isonet2ModelN2N):
-            cmd.append(f'--output_prefix denoised')
-        else:
-            cmd.append(f'--output_prefix corrected')
+        cmd.append(f'--output_prefix {self._getOutputPrefix()}')
 
         return ' '.join(cmd)
 
-    def getTomoSet(self):
-        return self._getInputTomoSet('inProt')
-
     def _createOutputSet(self) -> SetOfTomograms:
-        tomoFiles = sorted(glob.glob(self._getExtraPath('*.mrc')))
-        if not tomoFiles:
-            raise Exception('No tomograms were generated by the predict. Check the output log for more details.')
-
         outputSet = SetOfTomograms.create(self._getPath(), template='tomograms%s.sqlite')
         outputSet.copyInfo(self.inTomos.get())
 
-        for tsId in self.tomosDict:
-            for tomoFile in tomoFiles:
-                if f'_{tsId}_' in tomoFile:
-                    tomo = Tomogram()
-                    inTomo = self.tomosDict[tsId]
-                    tomo.copyInfo(inTomo)
-                    tomo.setTsId(tsId)
-                    tomo.setFileName(tomoFile)
-                    tomo.setMRCSamplingRate()
-                    outputSet.append(tomo)
-                    break
-        if outputSet.getSize() == 0:
-            raise Exception('None of the predicted tomograms could be matched to the input tomograms.')
+        for tsId, inTomo in self.tomosDict.items():
+            tomo = Tomogram()
+            tomo.copyInfo(inTomo)
+            tomo.setTsId(tsId)
+            tomo.setFileName(self._getPredictedFile(inTomo))
+            tomo.setMRCSamplingRate()
+            outputSet.append(tomo)
 
         return outputSet
+
+    # --------------------------- INFO functions ------------------------------
+    def _validate(self) -> List[str]:
+        valmsg = []
+        # The CTF mode is a parameter of the protocol that generated the model
+        ctfMode = getattr(self.model.getObjValue(), 'ctf_mode', None)
+        if ctfMode is not None and ctfMode.get() != CTF_NONE \
+                and not self.isCTFflipped.get() and self.inCTFs.get() is None:
+            valmsg.append('The model was trained with CTF correction and the tomograms are not phase-flipped: '
+                          'the CTFs are required.')
+        return valmsg

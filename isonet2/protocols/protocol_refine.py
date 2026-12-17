@@ -26,7 +26,6 @@
 # **************************************************************************
 import glob
 import logging
-import traceback
 from enum import Enum
 from typing import List
 
@@ -38,7 +37,7 @@ from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 from pyworkflow.protocol import PointerParam, BooleanParam, EnumParam, FloatParam, LEVEL_ADVANCED, GE, GT, StringParam, \
     IntParam, GPU_LIST, LE
-from pyworkflow.utils import Message, cyanStr, redStr, removeBaseExt
+from pyworkflow.utils import Message, cyanStr, removeBaseExt
 
 
 logger = logging.getLogger(__name__)
@@ -79,11 +78,12 @@ class ProtIsonet2Refine(ProtIsonet2Base):
         form.addParam('pretrained_choice', BooleanParam,
                       label='Load pretrained model',
                       default=False,
-                      help='Pretrained model to perform refinement. Previous method, architecture, cube_size, '
-                           'ctf_mode, and metrics will be loaded.'
+                      help='Pretrained model to perform refinement. Its weights and metrics will be loaded. The '
+                           'architecture (Training Parameters, advanced) must be the same as the one of the '
+                           'pretrained model. The rest of the parameters are taken from this form.'
                       )
         form.addParam('pretrained_model', PointerParam,
-                      pointerClass='Isonet2Model',
+                      pointerClass='Isonet2ModelN2N, Isonet2ModelIsonet2N2N',
                       label='Isonet pretrained model',
                       condition='pretrained_choice',
                       )
@@ -382,12 +382,8 @@ class ProtIsonet2Refine(ProtIsonet2Base):
     def refineStep(self):
         logger.info(cyanStr(f' Refine step...'))
         self.generateRefineStarFile()
-        try:
-            args = self._generateArguments()
-            Plugin.runIsonet2(self, args, useGpu=True)
-        except Exception as e:
-            logger.error(redStr(f'Refine failed with the exception -> {e}'))
-            logger.error(traceback.format_exc())
+        args = self._generateArguments()
+        Plugin.runIsonet2(self, args, useGpu=True)
 
     def createOutputStep(self):
         modelFiles = sorted(glob.glob(self._getExtraPath('*_full.pt')), reverse=True)
@@ -471,7 +467,7 @@ class ProtIsonet2Refine(ProtIsonet2Base):
     # --------------------------- INFO functions ------------------------------
 
     def _validate(self) -> List[str]:
-        valmsg = []
+        valmsg = self._validatePretrainedArch()
         cube_size = self.cube_size.get()
         lr = self.learning_rate.get()
         lr_min = self.learning_rate_min.get()

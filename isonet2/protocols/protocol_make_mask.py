@@ -24,17 +24,16 @@
 # *  e-mail address 'scipion@cnb.csic.es'
 # *
 # **************************************************************************
-import glob
 import logging
-import traceback
 from enum import Enum
+from os.path import basename, exists, splitext
 
 from isonet2 import Plugin
 from isonet2.constants import PREPARE_DATA_PROT, PREDICT_PROT
 from isonet2.protocols.protocol_base import ProtIsonet2Base
 from pyworkflow import BETA
 from pyworkflow.protocol import PointerParam, IntParam, GT, FloatParam, StringParam
-from pyworkflow.utils import Message, redStr, cyanStr
+from pyworkflow.utils import Message, cyanStr
 from tomo.objects import SetOfTomoMasks, TomoMask
 
 logger = logging.getLogger(__name__)
@@ -119,6 +118,7 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
                   'rlnDenoisedTomoName',
                   'rlnPixelSize']
 
+        self._checkUniqueNames({tsId: tomo.getFileName() for tsId, tomo in self.tomosDict.items()})
         rows = []
         for idx, tomo in enumerate(self.tomosDict.values(), start=1):
             rows.append([idx,
@@ -139,12 +139,8 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
         logger.info(cyanStr(f' Make Mask step...'))
 
         self.generateMaskStarFile()
-        try:
-            args = self._generateArguments()
-            Plugin.runIsonet2(self, args, useGpu=False)
-        except Exception as e:
-            logger.error(redStr(f'Make mask failed with the exception -> {e}'))
-            logger.error(traceback.format_exc())
+        args = self._generateArguments()
+        Plugin.runIsonet2(self, args, useGpu=False)
 
 
     def createOutputStep(self):
@@ -182,25 +178,18 @@ class ProtIsonet2MakeMask(ProtIsonet2Base):
 
 
     def _createOutputSet(self) -> SetOfTomoMasks:
-        maskFiles = sorted(glob.glob(self._getExtraPath('*_mask.mrc')))
-        if not maskFiles:
-            raise Exception('No masks were generated. Check the output log for more details.')
-
-
         outTomoMasks = SetOfTomoMasks.create(self._getPath(), template='tomomasks%s.sqlite')
         outTomoMasks.copyInfo(self.inTomos.get())
 
-        for tomo in self.inTomos.get():
-            tsId = tomo.getTsId()
-            for maskFile in maskFiles:
-                if f'_{tsId}_' in maskFile:
-                    mask = TomoMask()
-                    mask.copyInfo(tomo)
-                    mask.setFileName(maskFile)
-                    mask.setMRCSamplingRate()
-                    outTomoMasks.append(mask)
-                    break
-        if outTomoMasks.getSize() == 0:
-            raise Exception('None of the generated masks could be matched to the input tomograms.')
+        for tsId, tomo in self.tomosDict.items():
+            # IsoNet2 names the masks {tomogram basename}_mask.mrc
+            maskFile = self._getExtraPath(f'{splitext(basename(tomo.getFileName()))[0]}_mask.mrc')
+            if not exists(maskFile):
+                raise Exception(f'tsId = {tsId}: the mask was not found. Check the output log for more details.')
+            mask = TomoMask()
+            mask.copyInfo(tomo)
+            mask.setFileName(maskFile)
+            mask.setMRCSamplingRate()
+            outTomoMasks.append(mask)
 
         return outTomoMasks

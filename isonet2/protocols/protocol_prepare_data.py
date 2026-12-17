@@ -159,14 +159,10 @@ class ProtIsonet2PrepareData(ProtIsonet2Base):
     def runPrepareDataStep(self):
         logger.info(cyanStr(f"Preparing the data...'"))
 
-        try:
-            tsSet = self._getFormAttrib(IN_TS_SET)
-            acq = tsSet.getAcquisition()
-            args = self._genPrepareStarCmd(acq)
-            Plugin.runIsonet2(self, args, useGpu=False)
-        except Exception as e:
-            logger.error(redStr(f'Data preparation failed with the exception -> {e}'))
-            logger.error(traceback.format_exc())
+        tsSet = self._getFormAttrib(IN_TS_SET)
+        acq = tsSet.getAcquisition()
+        args = self._genPrepareStarCmd(acq)
+        Plugin.runIsonet2(self, args, useGpu=False)
 
     def validateExecutionStep(self):
         tomoStarFile = self._getTomosStarName()
@@ -207,9 +203,25 @@ class ProtIsonet2PrepareData(ProtIsonet2Base):
             dirList.append(self._getMasksDir())
         makePath(*dirList)
 
+    def _getSortedTsIds(self) -> List[str]:
+        """IsoNet2 pairs the even, odd and mask files, and the defocus values, by the position of each file in its
+        sorted folder. That order may differ from the order of the tsIds, e.g. Position_11_3_even.mrc goes before
+        Position_11_even.mrc."""
+        tsIds = [tsId for tsId in self.tsDict if exists(self._getConvertedOrLinkedNameEven(tsId))]
+        sortedTsIds = sorted(tsIds, key=self._getConvertedOrLinkedNameEven)
+        nameFuncs = [self._getConvertedOrLinkedNameOdd]
+        if self.tomoMaskDict:
+            nameFuncs.append(self._getConvertedOrLinkedNameMask)
+        for nameFunc in nameFuncs:
+            if sorted(tsIds, key=nameFunc) != sortedTsIds:
+                raise Exception('The even, odd and mask files are not sorted equally because of the tsIds, so IsoNet2 '
+                                'would mix different tomograms. Please rename the tilt-series.')
+        return sortedTsIds
+
     def _genZeroTiltDefocusList(self) -> List[float]:
         defocusList = []
-        for tsId, ts in sorted(self.tsDict.items()):
+        for tsId in self._getSortedTsIds():
+            ts = self.tsDict[tsId]
             ctf = self.ctfDict[tsId]
             defocusVal = self._getZeroTiltDefocus(ts, ctf)
             defocusList.append(defocusVal)

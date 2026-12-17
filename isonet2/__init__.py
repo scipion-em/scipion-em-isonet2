@@ -64,6 +64,7 @@ class Plugin(pwem.Plugin):
             del environ['PYTHONPATH']
         cudaLib = cls.getVar(ISONET2_CUDA_LIB, pwem.Config.CUDA_LIB)
         environ.addLibrary(cudaLib)
+        return environ
 
     @classmethod
     def defineBinaries(cls, env):

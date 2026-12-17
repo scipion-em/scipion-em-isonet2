@@ -24,9 +24,10 @@
 # *  e-mail address 'scipion@cnb.csic.es'
 # *
 # **************************************************************************
+from os.path import basename, splitext
 from typing import Union, Optional, List
 
-from isonet2.constants import PREPARE_DATA_PROT, TOMOGRAMS_STAR
+from isonet2.constants import PREPARE_DATA_PROT, TOMOGRAMS_STAR, ARCH_CHOICES
 from isonet2.objects import Isonet2ModelN2N, Isonet2ModelIsonet2N2N
 from pwem.protocols import EMProtocol
 from pyworkflow.object import Pointer, String
@@ -45,6 +46,31 @@ class ProtIsonet2Base(EMProtocol):
         self.defocusDict = None 
 
         
+
+    @staticmethod
+    def _checkUniqueNames(filesDict: dict) -> None:
+        """IsoNet2 names its results after the input file, without the folder. Thus, two input files with the same
+        name would overwrite each other."""
+        names = {}
+        for tsId, fileName in filesDict.items():
+            names.setdefault(splitext(basename(fileName))[0], []).append(tsId)
+        repeated = {name: tsIds for name, tsIds in names.items() if len(tsIds) > 1}
+        if repeated:
+            raise Exception(f'Some tomograms have the same file name, so their results would be overwritten: {repeated}')
+
+    def _validatePretrainedArch(self) -> List[str]:
+        """IsoNet2 loads the network of the pretrained model, but labels the new model with the architecture of the
+        form. If they are different, it fails when loading the new model. The architecture is part of the model file
+        name: network_{method}_{arch}_{cube size}_[epoch{n}_]full.pt"""
+        model = self.pretrained_model.get() if self.pretrained_choice.get() else None
+        if model is None:
+            return []
+        formArch = ARCH_CHOICES[self.arch.get()]
+        modelName = basename(model.getPath())
+        modelArch = next((arch for arch in ARCH_CHOICES if f'_{arch}_' in modelName), None)
+        if modelArch is None or modelArch == formArch:
+            return []
+        return [f'The architecture ({formArch}) must be the same as the one of the pretrained model ({modelArch}).']
 
     def getTsIdList(self) -> List[str]:
         return self.tsIdList.get().split(' ')
