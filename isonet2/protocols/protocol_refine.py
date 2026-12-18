@@ -441,7 +441,11 @@ class ProtIsonet2Refine(ProtIsonet2Base):
 
         if not ctf_mode == CTF_NONE:
             cmd.append(f'--isCTFflipped {self.isCTFflipped.get()}')
-            cmd.append(f'--do_phaseflip_input {self.do_phaseflip_input.get()}')
+            if self.isCTFflipped.get():
+                # The input is already flipped: store in the model that it must never be flipped again
+                cmd.append('--do_phaseflip_input False')
+            else:
+                cmd.append(f'--do_phaseflip_input {self.do_phaseflip_input.get()}')
 
             if ctf_mode == CTF_NETWORK:
                 cmd.append(f'--clip_first_peak_mode {self.clip_first_peak_mode.get()}')
